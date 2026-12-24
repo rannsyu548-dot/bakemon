@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
+const { TYPES: NEW_TYPES, CHART: NEW_CHART, OLD: OLD_TYPES } = require('./types');
 
 const FILE = path.join(__dirname, 'custom.json');
 const KEY_FILE = path.join(__dirname, 'admin-key.txt');
@@ -20,10 +21,26 @@ const num = (v, min, max) => {
 };
 
 module.exports = (app, DATA) => {
+  // タイプを18種類の新しい相性表に差し替える(data.js を書き換えなくてよい)
+  DATA.TYPES.splice(0, DATA.TYPES.length, ...NEW_TYPES);
+  Object.keys(DATA.CHART).forEach((k) => delete DATA.CHART[k]);
+  Object.assign(DATA.CHART, NEW_CHART);
+  const fix = (t) => OLD_TYPES[t] || t;
+  for (const mv of Object.values(DATA.MOVES)) mv.type = fix(mv.type);
+  for (const mn of Object.values(DATA.MONSTERS)) mn.type = fix(mn.type);
   DATA.ABILITIES = {};
   DATA.ITEMS = {};
   const tables = { monsters: DATA.MONSTERS, moves: DATA.MOVES, abilities: DATA.ABILITIES, items: DATA.ITEMS };
   const saved = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')) : {};
+  // 自作データの古いタイプ名も新しい名前に直す
+  for (const mv of Object.values(saved.moves || {})) mv.type = fix(mv.type);
+  for (const mn of Object.values(saved.monsters || {})) {
+    mn.types = mn.types.map(fix);
+    mn.type = mn.types.join('/');
+  }
+  for (const t of ['abilities', 'items']) {
+    for (const f of Object.values(saved[t] || {})) for (const k of ['type', 'ctype', 'ctype2']) if (f[k]) f[k] = fix(f[k]);
+  }
   // 古い形式の特性・持ち物を新しい形式に変換する
   const base = { cond: 'always', ctype: '', cnum: 0, cond2: 'always', ctype2: '', cnum2: 0, target: 'self', stat: '', status: '', value: 0, once: false };
   const legacy = {

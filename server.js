@@ -11,7 +11,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 const server = http.createServer(app);
 const io = new Server(server);
 const rooms = new Map();
-const STRUGGLE = { name: 'やけくそ', type: '無', cat: '物', power: 50, acc: 100 };
+const STRUGGLE = { name: 'やけくそ', type: 'ノーマル', cat: '物', power: 50, acc: 100 };
 
 // レベル50相当の能力値
 function createMon(id, itemId, picked) {
@@ -109,8 +109,8 @@ function doSwitch(room, p, index) {
 }
 
 function applyStatus(room, mon, status) {
-  const immune = { やけど: '火', まひ: '雷', どく: '草' };
-  if (mon.status || mon.types.includes(immune[status]) || rules(mon, 'passive', 'noStatus').some((fx) => ok(fx, mon))) return false;
+  const immune = { やけど: ['ほのお'], まひ: ['でんき'], どく: ['どく', 'はがね'] };
+  if (mon.status || mon.types.some((t) => immune[status].includes(t)) || rules(mon, 'passive', 'noStatus').some((fx) => ok(fx, mon))) return false;
   mon.status = status;
   room.log.push(`${mon.name}は ${status}になった!`);
   return true;
