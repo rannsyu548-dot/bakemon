@@ -4,6 +4,7 @@ const path = require('path');
 const { Server } = require('socket.io');
 const DATA = require('./data');
 const { CHART, MOVES, MONSTERS } = DATA;
+const accounts = require('./accounts');
 
 const app = express();
 require('./custom')(app, DATA);
@@ -255,11 +256,16 @@ function validTeam(team) {
 
 io.on('connection', (socket) => {
   socket.emit('data', DATA);
+  accounts.attach(socket);
   let room = null;
   let me = null;
 
   socket.on('join', (d) => {
     if (room && rooms.get(room.code) === room) return;
+    if (!socket.user) return socket.emit('problem', 'ログインしてください');
+    if ([...rooms.values()].some((x) => x.players.some((p) => p.name === socket.user))) {
+      return socket.emit('problem', 'このアカウントはすでに待機中か対戦中です');
+    }
     if (!d || !validTeam(d.team)) return socket.emit('problem', 'ばけもんを6体選んでください');
     // 覚える技の中から選んだ1〜4個だけを使う
     const picks = d.team.map((id, i) => {
@@ -273,8 +279,7 @@ io.on('connection', (socket) => {
     let r = rooms.get(code);
     if (r && r.players.length >= 2) return socket.emit('problem', 'その部屋は満員です');
     if (!r) rooms.set(code, (r = { code, players: [], log: [], turn: 0 }));
-    let name = String(d.name || '').trim().slice(0, 12) || 'ななし';
-    if (r.players[0]?.name === name) name += '(2)';
+    const name = socket.user;
     me = { id: socket.id, name, team: d.team.map((id, i) => createMon(id, d.items?.[i], picks[i])), active: 0, choice: null };
     room = r;
     r.players.push(me);
