@@ -17,7 +17,7 @@ const m = (name, type, cat, power, acc, pp, extra = {}) =>
   ({ name, type, cat, power, acc, pp, ...extra });
 
 const MOVES = {
-  
+
 };
 
 // stats: [HP, こうげき, ぼうぎょ, とくこう, とくぼう, すばやさ]

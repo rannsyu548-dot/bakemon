@@ -14,7 +14,7 @@ const rooms = new Map();
 const STRUGGLE = { name: 'やけくそ', type: '無', cat: '物', power: 50, acc: 100 };
 
 // レベル50相当の能力値
-function createMon(id, itemId) {
+function createMon(id, itemId, picked) {
   const d = MONSTERS[id];
   const [hp, atk, def, spa, spd, spe] = d.stats;
   return {
@@ -24,16 +24,41 @@ function createMon(id, itemId) {
     stats: { atk: atk + 20, def: def + 20, spa: spa + 20, spd: spd + 20, spe: spe + 20 },
     stages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
     status: null,
-    moves: d.moves.map((key) => ({ key, pp: MOVES[key].pp })),
+    moves: (picked || d.moves.slice(0, 4)).map((key) => ({ key, pp: MOVES[key].pp })),
   };
 }
 
 const active = (p) => p.team[p.active];
 const alive = (p) => p.team.some((x) => x.hp > 0);
-// 特性と持ち物は同じ「効果」の仕組みを使う
-const effects = (mon, kind) => ['ability', 'item']
-  .filter((slot) => mon[slot]?.kind === kind)
-  .map((slot) => ({ ...mon[slot], slot }));
+// 特性と持ち物は「タイミング・条件・効果」の組み合わせで動く
+const LABEL = { atk: 'こうげき', def: 'ぼうぎょ', spa: 'とくこう', spd: 'とくぼう', spe: 'すばやさ' };
+const rules = (mon, when, then) => ['ability', 'item']
+  .map((slot) => mon[slot] && { ...mon[slot], slot })
+  .filter((fx) => fx && fx.when === when && (!then || fx.then === then));
+
+function test(cond, t, n, me, foe, move) {
+  const pct = (me.hp / me.maxHp) * 100;
+  switch (cond) {
+    case 'hpBelow': return pct <= n;
+    case 'hpAbove': return pct >= n;
+    case 'hpFull': return me.hp === me.maxHp;
+    case 'hasStatus': return t ? me.status === t : !!me.status;
+    case 'moveType': return move?.type === t;
+    case 'moveCat': return move?.cat === t;
+    case 'foeType': return !!foe?.types.includes(t);
+    case 'chance': return Math.random() * 100 < n;
+    default: return true;
+  }
+}
+const ok = (fx, me, foe, move) =>
+  test(fx.cond, fx.ctype, fx.cnum, me, foe, move) && test(fx.cond2, fx.ctype2, fx.cnum2, me, foe, move);
+
+// 条件に合う効果を取り出す(1回だけの効果は使用済みにする)
+function pick(mon, when, then, foe, move) {
+  return rules(mon, when, then)
+    .filter((fx) => ok(fx, mon, foe, move) && !(fx.once && mon.used[fx.slot]))
+    .map((fx) => { if (fx.once) mon.used[fx.slot] = true; return fx; });
+}
 
 function heal(room, mon, percent, source) {
   if (mon.hp <= 0 || mon.hp >= mon.maxHp) return;
@@ -41,28 +66,36 @@ function heal(room, mon, percent, source) {
   room.log.push(`${mon.name}は ${source}で 回復した!`);
 }
 
-function checkBerry(room, mon) {
-  for (const fx of effects(mon, 'berry')) {
-    if (mon.hp <= 0 || mon.hp > mon.maxHp / 2 || mon.used[fx.slot]) continue;
-    mon.used[fx.slot] = true;
-    heal(room, mon, fx.value, fx.name);
+function apply(room, fx, me, foe) {
+  const t = fx.target === 'foe' ? foe : me;
+  if (!t || t.hp <= 0) return;
+  if (fx.then === 'stage') {
+    t.stages[fx.stat] = Math.max(-6, Math.min(6, t.stages[fx.stat] + fx.value));
+    room.log.push(`${fx.name}で ${t.name}の ${LABEL[fx.stat]}が ${fx.value > 0 ? '上がった' : '下がった'}!`);
+  } else if (fx.then === 'heal') {
+    heal(room, t, fx.value, fx.name);
+  } else if (fx.then === 'damage') {
+    const hit = Math.min(t.hp, Math.ceil((t.maxHp * fx.value) / 100));
+    t.hp -= hit;
+    room.log.push(`${fx.name}で ${t.name}は ${hit}ダメージ!`);
+    if (t.hp === 0) room.log.push(`${t.name}は たおれた!`);
+  } else if (fx.then === 'status') {
+    applyStatus(room, t, fx.status);
   }
+}
+
+function react(room, me, foe, move, when) {
+  pick(me, when, null, foe, move).forEach((fx) => apply(room, fx, me, foe));
 }
 
 function onEnter(room, p) {
-  const foe = room.players.find((x) => x !== p);
-  const target = active(foe);
-  for (const fx of effects(active(p), 'intimidate')) {
-    if (target.hp <= 0) continue;
-    target.stages[fx.stat] = Math.max(-6, target.stages[fx.stat] - 1);
-    room.log.push(`${fx.name}で ${target.name}の 能力が下がった!`);
-  }
+  react(room, active(p), active(room.players.find((x) => x !== p)), null, 'enter');
 }
 
-function stat(mon, key) {
+function stat(mon, key, foe) {
   const s = mon.stages[key];
   let v = mon.stats[key] * (s >= 0 ? (2 + s) / 2 : 2 / (2 - s));
-  effects(mon, 'stat').forEach((fx) => fx.stat === key && (v *= fx.value));
+  rules(mon, 'passive', 'statMult').forEach((fx) => fx.stat === key && ok(fx, mon, foe) && (v *= fx.value));
   if (key === 'spe' && mon.status === 'まひ') v *= 0.5;
   return v;
 }
@@ -77,7 +110,7 @@ function doSwitch(room, p, index) {
 
 function applyStatus(room, mon, status) {
   const immune = { やけど: '火', まひ: '雷', どく: '草' };
-  if (mon.status || mon.types.includes(immune[status]) || effects(mon, 'noStatus').length) return false;
+  if (mon.status || mon.types.includes(immune[status]) || rules(mon, 'passive', 'noStatus').some((fx) => ok(fx, mon))) return false;
   mon.status = status;
   room.log.push(`${mon.name}は ${status}になった!`);
   return true;
@@ -117,21 +150,24 @@ function useMove(room, p, foe, choice) {
 
   if (eff === 0) return room.log.push(`${target.name}には こうかがないようだ…`);
   const physical = move.cat === '物';
-  const a = stat(me, physical ? 'atk' : 'spa');
-  const d = stat(target, physical ? 'def' : 'spd');
+  const a = stat(me, physical ? 'atk' : 'spa', target);
+  const d = stat(target, physical ? 'def' : 'spd', me);
   let damage = Math.floor((22 * move.power * a) / d / 50) + 2;
   if (move !== STRUGGLE && me.types.includes(move.type)) damage *= 1.5;
-  effects(me, 'power').forEach((fx) => fx.type === move.type && (damage *= fx.value));
-  effects(target, 'guard').forEach((fx) => fx.type === move.type && (damage *= fx.value));
+  const mult = [...pick(me, 'attack', 'damageMult', target, move), ...pick(target, 'defend', 'damageMult', me, move)]
+    .reduce((v, fx) => v * fx.value, 1);
+  if (mult === 0) return room.log.push(`${target.name}には こうかがないようだ…`);
+  damage *= mult;
   if (physical && me.status === 'やけど') damage *= 0.5;
   const crit = Math.random() < 1 / 24;
   if (crit) damage *= 1.5;
   damage = Math.max(1, Math.floor(damage * eff * (0.85 + Math.random() * 0.15)));
-  const endure = effects(target, 'endure').find((fx) => !target.used[fx.slot]);
-  if (endure && target.hp === target.maxHp && damage >= target.hp) {
-    damage = target.hp - 1;
-    target.used[endure.slot] = true;
-    room.log.push(`${target.name}は ${endure.name}で こらえた!`);
+  if (damage >= target.hp) {
+    const e = pick(target, 'defend', 'endure', me, move)[0];
+    if (e) {
+      damage = target.hp - 1;
+      room.log.push(`${target.name}は ${e.name}で こらえた!`);
+    }
   }
   const dealt = Math.min(damage, target.hp);
   target.hp -= dealt;
@@ -145,8 +181,9 @@ function useMove(room, p, foe, choice) {
   if (target.hp > 0 && move.status && Math.random() * 100 < move.chance) {
     applyStatus(room, target, move.status);
   }
-  [target, me].forEach((x) => checkBerry(room, x));
   [target, me].forEach((x) => x.hp === 0 && room.log.push(`${x.name}は たおれた!`));
+  react(room, target, me, move, 'afterHit');
+  if (target.hp === 0) react(room, me, target, move, 'ko');
 }
 
 function resolveTurn(room) {
@@ -157,7 +194,7 @@ function resolveTurn(room) {
     const c = p.choice;
     const slot = c.type === 'move' ? active(p).moves[c.index] : null;
     const priority = c.type === 'switch' ? 6 : (slot && MOVES[slot.key].priority) || 0;
-    return { p, c, priority, speed: stat(active(p), 'spe'), rand: Math.random() };
+    return { p, c, priority, speed: stat(active(p), 'spe', active(room.players.find((x) => x !== p))), rand: Math.random() };
   });
   order.sort((x, y) => y.priority - x.priority || y.speed - x.speed || x.rand - y.rand);
 
@@ -166,17 +203,17 @@ function resolveTurn(room) {
     if (c.type === 'switch') doSwitch(room, p, c.index);
     else useMove(room, p, p === a ? b : a, c);
   }
-  // ターン終了時のやけど・どくダメージ
+  // ターン終了時
   for (const p of room.players) {
     const mon = active(p);
     const rate = { やけど: 16, どく: 8 }[mon.status];
     if (mon.hp <= 0 || !alive(a) || !alive(b)) continue;
-    effects(mon, 'regen').forEach((fx) => heal(room, mon, fx.value, fx.name));
-    if (!rate) continue;
-    mon.hp = Math.max(0, mon.hp - Math.floor(mon.maxHp / rate));
-    room.log.push(`${mon.name}は ${mon.status}の ダメージを受けた!`);
-    checkBerry(room, mon);
-    if (mon.hp === 0) room.log.push(`${mon.name}は たおれた!`);
+    if (rate) {
+      mon.hp = Math.max(0, mon.hp - Math.floor(mon.maxHp / rate));
+      room.log.push(`${mon.name}は ${mon.status}の ダメージを受けた!`);
+      if (mon.hp === 0) room.log.push(`${mon.name}は たおれた!`);
+    }
+    react(room, mon, active(room.players.find((x) => x !== p)), null, 'turnEnd');
   }
 }
 
@@ -224,6 +261,13 @@ io.on('connection', (socket) => {
   socket.on('join', (d) => {
     if (room && rooms.get(room.code) === room) return;
     if (!d || !validTeam(d.team)) return socket.emit('problem', 'ばけもんを6体選んでください');
+    // 覚える技の中から選んだ1〜4個だけを使う
+    const picks = d.team.map((id, i) => {
+      const learn = MONSTERS[id].moves;
+      const p = Array.isArray(d.moves?.[i]) ? [...new Set(d.moves[i])] : learn.slice(0, 4);
+      return p.length >= 1 && p.length <= 4 && p.every((k) => learn.includes(k)) ? p : null;
+    });
+    if (picks.includes(null)) return socket.emit('problem', '技は1〜4個、覚える技の中から選んでください');
     const code = String(d.room || '').trim().slice(0, 20);
     if (!code) return socket.emit('problem', '合言葉を入力してください');
     let r = rooms.get(code);
@@ -231,7 +275,7 @@ io.on('connection', (socket) => {
     if (!r) rooms.set(code, (r = { code, players: [], log: [], turn: 0 }));
     let name = String(d.name || '').trim().slice(0, 12) || 'ななし';
     if (r.players[0]?.name === name) name += '(2)';
-    me = { id: socket.id, name, team: d.team.map((id, i) => createMon(id, d.items?.[i])), active: 0, choice: null };
+    me = { id: socket.id, name, team: d.team.map((id, i) => createMon(id, d.items?.[i], picks[i])), active: 0, choice: null };
     room = r;
     r.players.push(me);
     if (r.players.length === 1) return socket.emit('waiting', code);

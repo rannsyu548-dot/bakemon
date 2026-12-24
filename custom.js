@@ -7,7 +7,9 @@ const FILE = path.join(__dirname, 'custom.json');
 const KEY_FILE = path.join(__dirname, 'admin-key.txt');
 const STATS = ['atk', 'def', 'spa', 'spd', 'spe'];
 const STATUS = ['やけど', 'まひ', 'どく'];
-const KINDS = ['power', 'guard', 'stat', 'regen', 'berry', 'endure', 'noStatus', 'intimidate'];
+const WHEN = ['passive', 'enter', 'turnEnd', 'attack', 'defend', 'afterHit', 'ko'];
+const COND = ['always', 'hpBelow', 'hpAbove', 'hpFull', 'hasStatus', 'moveType', 'moveCat', 'foeType', 'chance'];
+const THEN = ['statMult', 'damageMult', 'stage', 'heal', 'damage', 'status', 'noStatus', 'endure'];
 
 const hash = (s) => crypto.createHash('sha256').update(s).digest();
 const check = (ok, message) => { if (!ok) throw new Error(message); };
@@ -22,6 +24,23 @@ module.exports = (app, DATA) => {
   DATA.ITEMS = {};
   const tables = { monsters: DATA.MONSTERS, moves: DATA.MOVES, abilities: DATA.ABILITIES, items: DATA.ITEMS };
   const saved = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')) : {};
+  // 古い形式の特性・持ち物を新しい形式に変換する
+  const base = { cond: 'always', ctype: '', cnum: 0, cond2: 'always', ctype2: '', cnum2: 0, target: 'self', stat: '', status: '', value: 0, once: false };
+  const legacy = {
+    power: (f) => ({ when: 'attack', cond: 'moveType', ctype: f.type, then: 'damageMult' }),
+    guard: (f) => ({ when: 'defend', cond: 'moveType', ctype: f.type, then: 'damageMult' }),
+    stat: () => ({ when: 'passive', then: 'statMult' }),
+    regen: () => ({ when: 'turnEnd', then: 'heal' }),
+    berry: () => ({ when: 'afterHit', cond: 'hpBelow', cnum: 50, then: 'heal', once: true }),
+    endure: () => ({ when: 'defend', cond: 'hpFull', then: 'endure', once: true }),
+    noStatus: () => ({ when: 'passive', then: 'noStatus' }),
+    intimidate: () => ({ when: 'enter', target: 'foe', then: 'stage', value: -1 }),
+  };
+  for (const t of ['abilities', 'items']) {
+    for (const [id, f] of Object.entries(saved[t] || {})) {
+      if (f.kind) saved[t][id] = { ...base, name: f.name, stat: f.stat || '', value: f.value || 0, ...legacy[f.kind](f) };
+    }
+  }
   for (const k in tables) Object.assign(tables[k], (saved[k] ||= {}));
 
   const build = {
@@ -47,8 +66,8 @@ module.exports = (app, DATA) => {
     monsters(d, name, old) {
       const types = [...new Set([d.type1, d.type2].filter((t) => DATA.TYPES.includes(t)))];
       check(types.length, 'タイプを選んでください');
-      const moves = [...new Set([d.move0, d.move1, d.move2, d.move3].filter((k) => Object.hasOwn(DATA.MOVES, k)))];
-      check(moves.length, '技を1つ以上選んでください');
+      const moves = [...new Set(Array.isArray(d.moves) ? d.moves : [])].filter((k) => Object.hasOwn(DATA.MOVES, k)).slice(0, 60);
+      check(moves.length, '覚える技を1つ以上選んでください');
       const image = d.image || old?.image || '';
       check(!image || (image.startsWith('data:image/png;base64,') && image.length < 400000), '画像が不正か大きすぎます');
       return {
@@ -58,12 +77,32 @@ module.exports = (app, DATA) => {
       };
     },
     abilities(d, name) {
-      check(KINDS.includes(d.kind), '効果を選んでください');
-      const fx = { name, kind: d.kind, type: d.type, stat: d.stat };
-      if (['power', 'guard'].includes(d.kind)) check(DATA.TYPES.includes(d.type), 'タイプを選んでください');
-      if (['stat', 'intimidate'].includes(d.kind)) check(STATS.includes(d.stat), '能力を選んでください');
-      if (['power', 'guard', 'stat'].includes(d.kind)) fx.value = num(d.value, 0.1, 3);
-      if (['regen', 'berry'].includes(d.kind)) fx.value = num(d.value, 1, 100);
+      check(WHEN.includes(d.when) && THEN.includes(d.then), 'タイミングと効果を選んでください');
+      const fx = {
+        name, when: d.when, then: d.then, target: d.target === 'foe' ? 'foe' : 'self',
+        stat: d.stat || '', status: d.status || '', value: 0, once: d.once === 'はい',
+      };
+      for (const s of ['', '2']) {
+        const cond = d[`cond${s}`] || 'always';
+        const ctype = d[`ctype${s}`] || '';
+        check(COND.includes(cond), '条件が不正です');
+        Object.assign(fx, { [`cond${s}`]: cond, [`ctype${s}`]: ctype, [`cnum${s}`]: 0 });
+        if (['hpBelow', 'hpAbove', 'chance'].includes(cond)) fx[`cnum${s}`] = num(d[`cnum${s}`], 1, 100);
+        if (['moveType', 'foeType'].includes(cond)) check(DATA.TYPES.includes(ctype), '条件のタイプを選んでください');
+        if (cond === 'moveCat') check(['物', '特', '変'].includes(ctype), '条件の分類を選んでください');
+        if (cond === 'hasStatus') check(!ctype || STATUS.includes(ctype), '条件の状態異常が不正です');
+        check(!['moveType', 'moveCat'].includes(cond) || ['attack', 'defend', 'afterHit', 'ko'].includes(d.when),
+          '技の条件は「技を使う/受ける/攻撃を受けた後/倒したとき」でだけ使えます');
+        check(!(cond === 'chance' && d.when === 'passive'), '確率は常時の効果では使えません');
+      }
+      const need = { statMult: ['passive'], noStatus: ['passive'], damageMult: ['attack', 'defend'], endure: ['defend'] }[d.then];
+      const free = !['attack', 'defend', 'passive'].includes(d.when);
+      check(need ? need.includes(d.when) : free, 'そのタイミングと効果の組み合わせは使えません');
+      if (['statMult', 'stage'].includes(d.then)) check(STATS.includes(fx.stat), '能力を選んでください');
+      if (d.then === 'status') check(STATUS.includes(fx.status), '状態異常を選んでください');
+      const range = { statMult: [0.1, 3], damageMult: [0, 3], stage: [-6, 6], heal: [1, 100], damage: [1, 100] }[d.then];
+      if (range) fx.value = num(d.value, ...range);
+      if (d.then === 'stage') check(Number.isInteger(fx.value) && fx.value !== 0, '段階は0以外の整数です');
       return fx;
     },
   };
