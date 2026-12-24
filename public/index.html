@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ばけっともんすたー</title>
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; background: #2b2350; color: #f6f3ff; font-family: 'M PLUS Rounded 1c', sans-serif; }
+  main { max-width: 640px; margin: auto; padding: 16px; }
+  input, button { font: inherit; padding: 10px; border-radius: 10px; border: 2px solid #8d80c9; }
+  input { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+  button { background: #f6f3ff; color: #2b2350; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.on, #start { background: #ffcf3f; border-color: #ffcf3f; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 8px 0; }
+  .card { background: #3d3370; border-radius: 16px; padding: 12px; margin-bottom: 8px; }
+  #foe { margin-left: 15%; } #mine { margin-right: 15%; }
+  .art { width: 96px; height: 96px; object-fit: contain; font-size: 64px; display: block; text-align: center; }
+  .bar { height: 12px; background: #171232; border-radius: 6px; overflow: hidden; }
+  .bar div { height: 100%; transition: width .5s; }
+  #log { height: 160px; overflow-y: auto; background: #171232; border-radius: 10px; padding: 8px 12px; line-height: 1.7; }
+  small { display: block; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>ばけっともんすたー</h1>
+  <section id="setup">
+    <input id="name" placeholder="あなたの名前" maxlength="12">
+    <input id="room" placeholder="合言葉(対戦相手と同じものを入力)" maxlength="20">
+    <p>ばけもんを6体選んでください。最初に選んだ子が先頭です。<b id="count">0/6</b></p>
+    <div id="roster" class="grid"></div>
+    <div id="items"></div>
+    <button id="start" disabled>対戦する</button>
+  </section>
+  <section id="battle" hidden>
+    <div id="foe" class="card"></div>
+    <div id="mine" class="card"></div>
+    <div id="log" aria-live="polite"></div>
+    <p id="msg"></p>
+    <div id="moves" class="grid"></div>
+    <div id="bench" class="grid"></div>
+  </section>
+  <p id="notice" role="status"></p>
+</main>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+const $ = (id) => document.getElementById(id);
+let DATA = null;
+let team = [];
+const chosen = {};
+
+function renderItems() {
+  $('items').replaceChildren();
+  if (!Object.keys(DATA.ITEMS).length) return;
+  for (const id of team) {
+    const label = el('label', `${DATA.MONSTERS[id].name}の持ち物 `, $('items'));
+    const select = el('select', '', label);
+    select.add(new Option('なし', ''));
+    for (const [key, item] of Object.entries(DATA.ITEMS)) select.add(new Option(item.name, key));
+    select.value = chosen[id] || '';
+    select.onchange = () => (chosen[id] = select.value);
+    el('br', '', $('items'));
+  }
+}
+
+function el(tag, text, parent) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (parent) parent.append(e);
+  return e;
+}
+
+// public/img/<id>.png があれば画像、なければ絵文字を表示
+function art(id, emoji) {
+  const img = el('img');
+  img.className = 'art';
+  img.alt = DATA.MONSTERS[id].name;
+  img.src = DATA.MONSTERS[id].image || `img/${id}.png`;
+  img.onerror = () => {
+    const span = el('span', emoji);
+    span.className = 'art';
+    img.replaceWith(span);
+  };
+  return img;
+}
+
+socket.on('data', (data) => {
+  DATA = data;
+  team = [];
+  $('roster').replaceChildren();
+  for (const [id, mon] of Object.entries(DATA.MONSTERS)) {
+    const btn = el('button', '', $('roster'));
+    btn.append(art(id, mon.emoji));
+    el('b', `${mon.name}(${mon.type})`, btn);
+    el('small', mon.moves.map((k) => DATA.MOVES[k].name).join('、'), btn);
+    btn.onclick = () => {
+      if (team.includes(id)) team = team.filter((x) => x !== id);
+      else if (team.length < 6) team.push(id);
+      btn.classList.toggle('on', team.includes(id));
+      $('count').textContent = `${team.length}/6`;
+      $('start').disabled = team.length !== 6;
+      renderItems();
+    };
+  }
+});
+
+$('start').onclick = () => {
+  $('notice').textContent = '';
+  socket.emit('join', { name: $('name').value, room: $('room').value, team, items: team.map((id) => chosen[id] || '') });
+};
+socket.on('problem', (text) => ($('notice').textContent = text));
+socket.on('waiting', (code) => {
+  $('start').disabled = true;
+  $('notice').textContent = `合言葉「${code}」で相手を待っています…`;
+});
+
+function finish(text) {
+  $('msg').textContent = text;
+  $('moves').replaceChildren();
+  $('bench').replaceChildren();
+  el('button', 'もう一度遊ぶ', $('moves')).onclick = () => location.reload();
+}
+socket.on('left', () => finish('相手が退出しました。あなたの勝ちです'));
+socket.on('disconnect', () => finish('サーバーとの接続が切れました'));
+
+function card(box, title, mon) {
+  box.replaceChildren();
+  el('b', title, box);
+  box.append(art(mon.id, mon.emoji));
+  el('div', `${mon.name}(${mon.type}) ${mon.status || ''}`, box);
+  const bar = el('div', '', box);
+  bar.className = 'bar';
+  const fill = el('div', '', bar);
+  const rate = mon.hp / mon.maxHp;
+  fill.style.width = `${rate * 100}%`;
+  fill.style.background = rate > 0.5 ? '#5ee08a' : rate > 0.2 ? '#ffcf3f' : '#ff6b6b';
+  el('small', `HP ${mon.hp}/${mon.maxHp}`, box);
+}
+
+function button(box, title, sub, disabled, action) {
+  const b = el('button', '', box);
+  el('b', title, b);
+  el('small', sub, b);
+  b.disabled = disabled;
+  b.onclick = () => socket.emit('action', action);
+}
+
+socket.on('state', (s) => {
+  $('setup').hidden = true;
+  $('battle').hidden = false;
+  $('notice').textContent = '';
+  const mon = s.me.team[s.me.active];
+  card($('foe'), `${s.foe.name}(残り${s.foe.left}体)`, s.foe.mon);
+  card($('mine'), s.me.name, mon);
+  el('small', `特性:${mon.ability?.name || 'なし'} / 持ち物:${mon.item?.name || 'なし'}`, $('mine'));
+  $('log').replaceChildren();
+  s.log.forEach((line) => el('div', line, $('log')));
+  $('log').scrollTop = $('log').scrollHeight;
+  if (s.need === 'end') return finish(`結果:${s.result}`);
+
+  $('msg').textContent = { move: '技か交代を選んでください', switch: '次に出すばけもんを選んでください', wait: '相手を待っています…' }[s.need];
+  $('moves').replaceChildren();
+  $('bench').replaceChildren();
+  if (s.need === 'move') {
+    if (mon.moves.every((m) => m.pp <= 0)) {
+      button($('moves'), 'やけくそ', '技のPPがありません', false, { type: 'move', index: -1 });
+    } else {
+      mon.moves.forEach((slot, index) => {
+        const m = DATA.MOVES[slot.key];
+        const info = `${m.type}・${m.cat} 威力${m.power || '-'} PP${slot.pp}`;
+        button($('moves'), m.name, info, slot.pp <= 0, { type: 'move', index });
+      });
+    }
+  }
+  if (s.need !== 'wait') {
+    s.me.team.forEach((x, index) => {
+      if (index === s.me.active) return;
+      button($('bench'), `交代:${x.name}`, `HP ${x.hp}/${x.maxHp} ${x.status || ''}`, x.hp <= 0, { type: 'switch', index });
+    });
+  }
+});
+</script>
+</body>
+</html>
