@@ -148,7 +148,14 @@ module.exports = (app, DATA) => {
       const name = String(req.body.name || '').trim().slice(0, 16);
       check(name, '名前を入力してください');
       const id = `c_${name}`;
-      saved[t][id] = tables[t][id] = build[t](req.body, name, saved[t][id]);
+      // 名前を変えて保存したときは、元のキャラの画像を引き継いで、元のキャラを消す
+      const from = String(req.body.from || '');
+      const renamed = t === 'monsters' && from !== id && Object.hasOwn(saved.monsters, from);
+      saved[t][id] = tables[t][id] = build[t](req.body, name, saved[t][id] || (renamed ? saved.monsters[from] : undefined));
+      if (renamed) {
+        delete saved.monsters[from];
+        delete DATA.MONSTERS[from];
+      }
       write();
       res.json({ ok: true });
     } catch (e) {

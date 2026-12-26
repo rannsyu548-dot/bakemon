@@ -20,6 +20,7 @@
 <p id="msg" role="status">ここに結果が出ます</p>
 <script>
 const $ = (id) => document.getElementById(id);
+let reopen = null; // 保存したあと、同じキャラをもう一度開く
 const STAT = [['', 'なし'], ['atk', 'こうげき'], ['def', 'ぼうぎょ'], ['spa', 'とくこう'], ['spd', 'とくぼう'], ['spe', 'すばやさ']];
 const WHEN = [['passive', '常時'], ['enter', '登場したとき'], ['turnEnd', 'ターン終了時'], ['attack', '自分が技を使うとき(ダメージ)'],
   ['defend', '技を受けるとき(ダメージ)'], ['afterHit', '攻撃を受けた後'], ['ko', '相手を倒したとき']];
@@ -56,6 +57,7 @@ async function start() {
       ...['HP', 'こうげき', 'ぼうぎょ', 'とくこう', 'とくぼう', 'すばやさ'].map((n, i) => [`s${i}`, `種族値 ${n}`]),
       ['moves', '覚える技(いくつでも)', list('MOVES'), 'multi'], ['ability', '特性1', list('ABILITIES')], ['ability2', '特性2', list('ABILITIES')], ['ability3', '特性3', list('ABILITIES')]]],
   };
+  const selects = {};
   $('forms').replaceChildren();
   for (const [table, [title, fields, hint]] of Object.entries(forms)) {
     const box = $('forms').appendChild(document.createElement('fieldset'));
@@ -105,9 +107,20 @@ async function start() {
           input.value = keep;
         };
       }
+      if (type === 'file') {
+        const preview = box.appendChild(document.createElement('img'));
+        preview.style.cssText = 'max-width:96px;max-height:96px;display:none;margin:4px auto';
+        input.preview = preview;
+        input.onchange = async () => {
+          if (!input.files[0]) return;
+          preview.src = await shrink(input.files[0]);
+          preview.style.display = '';
+        };
+      }
       return input;
     };
     const old = add('登録済みを読み込む', [['', '新規'], ...Object.keys(custom[table]).map((k) => [k, custom[table][k].name])]);
+    selects[table] = old;
     for (const [key, text, opt, kind] of fields) {
       inputs[key] = opt === 'file' ? add(text, null, 'file') : add(text, opt, kind);
     }
@@ -125,6 +138,11 @@ async function start() {
         e.moves.forEach((k, i) => (v[`move${i}`] = k));
       }
       for (const key in inputs) if (key !== 'image') inputs[key].value = v[key] ?? '';
+      if (inputs.image) {
+        inputs.image.value = '';
+        inputs.image.preview.src = e.image || '';
+        inputs.image.preview.style.display = e.image ? '' : 'none';
+      }
     };
     const button = (text, action) => {
       const b = box.appendChild(document.createElement('button'));
@@ -136,10 +154,18 @@ async function start() {
       for (const key in inputs) if (key !== 'image') body[key] = inputs[key].value;
       const file = inputs.image?.files[0];
       if (file) body.image = await shrink(file);
-      send(`/api/${table}`, 'POST', body, '保存しました');
+      if (old.value) body.from = old.value;
+      reopen = [table, `c_${String(body.name).trim().slice(0, 16)}`];
+      send(`/api/${table}`, 'POST', body, '保存しました(画像を選ばなければ今の画像のままです)');
     });
     if (table === 'monsters') button('選んだキャラを削除', () => old.value && send(`/api/monsters/${encodeURIComponent(old.value)}`, 'DELETE', null, '削除しました'));
   }
+  const sel = selects[reopen?.[0]];
+  if (sel) {
+    sel.value = reopen[1];
+    sel.onchange();
+  }
+  reopen = null;
 }
 
 // 画像を最大256pxのPNGに縮小する
@@ -162,6 +188,7 @@ async function send(url, method, body, done) {
   const out = await res.json().catch(() => ({ error: '保存に失敗しました' }));
   $('msg').textContent = res.ok ? done : out.error;
   if (res.ok) start();
+  else reopen = null;
 }
 start();
 </script>

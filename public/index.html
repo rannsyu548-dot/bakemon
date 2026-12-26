@@ -46,6 +46,8 @@
       <button id="pload">読み込む</button> <button id="pdel">削除</button>
     </div>
     <p>ばけもんを6体選んでください。最初に選んだ子が先頭です。<b id="count">0/6</b></p>
+    <input id="rfind" placeholder="ばけもんを検索(名前・タイプ・技・特性)">
+    <select id="rtype"></select>
     <div id="roster" class="grid"></div>
     <div id="items"></div>
     <button id="start" disabled>対戦する</button>
@@ -197,9 +199,24 @@ function refresh() {
   $('start').disabled = team.length !== 6 || team.some((id) => !setting(id).moves.length);
 }
 
+// 名前・タイプ・技・特性で絞り込む(選んだ子は消さない)
+function filterRoster() {
+  const q = $('rfind').value.trim();
+  const ty = $('rtype').value;
+  for (const [id, b] of Object.entries(buttons)) {
+    const m = DATA.MONSTERS[id];
+    const text = [m.name, m.type, ...m.moves.map((k) => DATA.MOVES[k].name), ...abilityList(id).map((k) => DATA.ABILITIES[k].name)].join(' ');
+    const types = m.types || m.type.split('/');
+    b.style.display = team.includes(id) || ((!q || text.includes(q)) && (!ty || types.includes(ty))) ? '' : 'none';
+  }
+}
+$('rfind').oninput = filterRoster;
+$('rtype').onchange = filterRoster;
+
 function syncRoster() {
   for (const [id, b] of Object.entries(buttons)) b.classList.toggle('on', team.includes(id));
-  $('count').textContent = `${team.length}/6`;
+  $('count').textContent = `${team.length}/6 ${team.map((id) => DATA.MONSTERS[id].name).join('、')}`;
+  filterRoster();
   renderItems();
   refresh();
 }
@@ -227,6 +244,7 @@ function art(id, emoji) {
 
 socket.on('data', (data) => {
   DATA = data;
+  $('rtype').replaceChildren(new Option('全タイプ', ''), ...DATA.TYPES.map((t) => new Option(t, t)));
   team = [];
   Object.keys(buttons).forEach((k) => delete buttons[k]);
   $('roster').replaceChildren();
