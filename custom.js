@@ -7,10 +7,10 @@ const { TYPES: NEW_TYPES, CHART: NEW_CHART, OLD: OLD_TYPES } = require('./types'
 const FILE = path.join(__dirname, 'custom.json');
 const KEY_FILE = path.join(__dirname, 'admin-key.txt');
 const STATS = ['atk', 'def', 'spa', 'spd', 'spe'];
-const STATUS = ['やけど', 'まひ', 'どく'];
+const STATUS = ['やけど', 'まひ', 'どく', 'ねむり'];
 const WHEN = ['passive', 'enter', 'turnEnd', 'attack', 'defend', 'afterHit', 'ko'];
 const COND = ['always', 'hpBelow', 'hpAbove', 'hpFull', 'hasStatus', 'moveType', 'moveCat', 'foeType', 'chance'];
-const THEN = ['statMult', 'damageMult', 'stage', 'heal', 'damage', 'status', 'noStatus', 'endure'];
+const THEN = ['statMult', 'damageMult', 'stage', 'heal', 'damage', 'status', 'noStatus', 'endure', 'form'];
 
 const hash = (s) => crypto.createHash('sha256').update(s).digest();
 const check = (ok, message) => { if (!ok) throw new Error(message); };
@@ -36,13 +36,14 @@ module.exports = (app, DATA) => {
   for (const mv of Object.values(saved.moves || {})) mv.type = fix(mv.type);
   for (const mn of Object.values(saved.monsters || {})) {
     mn.types = mn.types.map(fix);
+    mn.abilities ||= mn.ability ? [mn.ability] : [];
     mn.type = mn.types.join('/');
   }
   for (const t of ['abilities', 'items']) {
     for (const f of Object.values(saved[t] || {})) for (const k of ['type', 'ctype', 'ctype2']) if (f[k]) f[k] = fix(f[k]);
   }
   // 古い形式の特性・持ち物を新しい形式に変換する
-  const base = { cond: 'always', ctype: '', cnum: 0, cond2: 'always', ctype2: '', cnum2: 0, target: 'self', stat: '', status: '', value: 0, once: false };
+  const base = { cond: 'always', ctype: '', cnum: 0, cond2: 'always', ctype2: '', cnum2: 0, target: 'self', stat: '', status: '', value: 0, once: false, form: '' };
   const legacy = {
     power: (f) => ({ when: 'attack', cond: 'moveType', ctype: f.type, then: 'damageMult' }),
     guard: (f) => ({ when: 'defend', cond: 'moveType', ctype: f.type, then: 'damageMult' }),
@@ -65,7 +66,7 @@ module.exports = (app, DATA) => {
       check(DATA.TYPES.includes(d.type) && ['物', '特', '変'].includes(d.cat), 'タイプと分類を選んでください');
       const move = {
         name, type: d.type, cat: d.cat, power: d.cat === '変' ? 0 : num(d.power, 1, 250),
-        acc: num(d.acc, 1, 100), pp: num(d.pp, 1, 64), priority: num(d.priority || 0, -3, 3),
+        acc: num(d.acc, 0, 100), pp: num(d.pp, 1, 64), priority: num(d.priority || 0, -3, 3),
       };
       const heal = num(d.heal || 0, 0, 100) / 100;
       if (STATUS.includes(d.status)) Object.assign(move, { status: d.status, chance: num(d.chance, 1, 100) });
@@ -85,19 +86,20 @@ module.exports = (app, DATA) => {
       check(types.length, 'タイプを選んでください');
       const moves = [...new Set(Array.isArray(d.moves) ? d.moves : [])].filter((k) => Object.hasOwn(DATA.MOVES, k)).slice(0, 60);
       check(moves.length, '覚える技を1つ以上選んでください');
+      const abilities = [...new Set([d.ability, d.ability2, d.ability3])].filter((k) => Object.hasOwn(DATA.ABILITIES, k));
       const image = d.image || old?.image || '';
       check(!image || (image.startsWith('data:image/png;base64,') && image.length < 400000), '画像が不正か大きすぎます');
       return {
         name, emoji: '❔', image, types, type: types.join('/'), moves,
         stats: [0, 1, 2, 3, 4, 5].map((i) => Math.round(num(d[`s${i}`], 1, 255))),
-        ability: Object.hasOwn(DATA.ABILITIES, d.ability) ? d.ability : '',
+        abilities, ability: abilities[0] || '',
       };
     },
     abilities(d, name) {
       check(WHEN.includes(d.when) && THEN.includes(d.then), 'タイミングと効果を選んでください');
       const fx = {
         name, when: d.when, then: d.then, target: d.target === 'foe' ? 'foe' : 'self',
-        stat: d.stat || '', status: d.status || '', value: 0, once: d.once === 'はい',
+        stat: d.stat || '', status: d.status || '', value: 0, once: d.once === 'はい', form: d.form || '',
       };
       for (const s of ['', '2']) {
         const cond = d[`cond${s}`] || 'always';
@@ -119,6 +121,10 @@ module.exports = (app, DATA) => {
       if (d.then === 'status') check(STATUS.includes(fx.status), '状態異常を選んでください');
       const range = { statMult: [0.1, 3], damageMult: [0, 3], stage: [-6, 6], heal: [1, 100], damage: [1, 100] }[d.then];
       if (range) fx.value = num(d.value, ...range);
+      if (d.then === 'form') {
+        check(!fx.form || Object.hasOwn(DATA.MONSTERS, fx.form), '変身先のキャラが不正です');
+        fx.target = 'self';
+      }
       if (d.then === 'stage') check(Number.isInteger(fx.value) && fx.value !== 0, '段階は0以外の整数です');
       return fx;
     },

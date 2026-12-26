@@ -27,31 +27,34 @@ const COND = [['always', 'いつでも'], ['hpBelow', 'HPが○%以下'], ['hpAb
   ['hasStatus', '状態異常のとき'], ['moveType', '技のタイプが一致'], ['moveCat', '技の分類が一致'], ['foeType', '相手が指定タイプ'], ['chance', '○%の確率']];
 const THEN = [['statMult', '能力を○倍(常時のみ)'], ['damageMult', 'ダメージを○倍(0で無効)(使う/受けるときのみ)'], ['stage', '能力を○段階変える(整数)'],
   ['heal', '最大HPの○%回復'], ['damage', '最大HPの○%ダメージ'], ['status', '状態異常にする'], ['noStatus', '状態異常にならない(常時のみ)'],
-  ['endure', '一撃で倒れない(技を受けるときのみ)']];
+  ['endure', '一撃で倒れない(技を受けるときのみ)'],
+  ['form', '姿を変える(技を使う/受ける・常時以外)']];
 const HINT = '例)猛火:常時ではなく「自分が技を使うとき」+条件1「HPが○%以下」33+条件2「技のタイプが一致」ほのお+効果「ダメージを○倍」1.5。' +
   '条件が1つなら、条件2は「いつでも」のままにします。条件の数値は%、効果の数値は倍率・段階・%です。';
 
 async function start() {
   const { data, custom } = await (await fetch('/api/data')).json();
-  const list = (table) => [['', 'なし'], ...Object.entries(data[table]).map(([k, v]) => [k, v.name])];
+  const list = (table) => [['', 'なし'], ...Object.entries(data[table]).map(([k, v]) => [k, table === 'MOVES' ? `${v.name}(${v.type}・${v.cat}${v.power || '-'})` : v.name])];
   const types = [['', 'なし'], ...data.TYPES.map((t) => [t, t])];
-  const ctype = [...types, ['物', '物理'], ['特', '特殊'], ['変', '変化'], ['やけど', 'やけど'], ['まひ', 'まひ'], ['どく', 'どく']];
+  const ctype = [...types, ['物', '物理'], ['特', '特殊'], ['変', '変化'], ['やけど', 'やけど'], ['まひ', 'まひ'], ['どく', 'どく'], ['ねむり', 'ねむり']];
   const yesNo = [['いいえ', 'いいえ'], ['はい', 'はい']];
   const effect = [['name', '名前'], ['when', 'タイミング', WHEN], ['cond', '条件1', COND], ['cnum', '条件1の数値(%)'], ['ctype', '条件1のタイプ/分類/状態異常', ctype],
     ['cond2', '条件2', COND], ['cnum2', '条件2の数値(%)'], ['ctype2', '条件2のタイプ/分類/状態異常', ctype],
     ['then', '効果', THEN], ['target', '効果の対象', [['self', '自分'], ['foe', '相手']]], ['stat', '対象の能力', STAT],
-    ['status', '状態異常', ['', 'やけど', 'まひ', 'どく'].map((x) => [x, x || 'なし'])], ['value', '効果の数値'], ['once', '1回だけ', yesNo]];
+    ['status', '状態異常', ['', 'やけど', 'まひ', 'どく', 'ねむり'].map((x) => [x, x || 'なし'])], ['value', '効果の数値'],
+    ['form', '変身先(姿を変える効果のとき。空なら元の姿)', [['', '元の姿に戻る'], ...Object.entries(data.MONSTERS).map(([k, v]) => [k, v.name])]],
+    ['once', '1回だけ', yesNo]];
   const forms = {
     moves: ['技', [['name', '名前'], ['type', 'タイプ', types], ['cat', '分類', ['物', '特', '変'].map((c) => [c, c])],
-      ['power', '威力(変は不要)'], ['acc', '命中'], ['pp', 'PP'], ['priority', '優先度'],
-      ['status', '状態異常', ['', 'やけど', 'まひ', 'どく'].map((s) => [s, s || 'なし'])], ['chance', '状態異常の確率%'],
+      ['power', '威力(変は不要)'], ['acc', '命中(0で必中)'], ['pp', 'PP'], ['priority', '優先度'],
+      ['status', '状態異常', ['', 'やけど', 'まひ', 'どく', 'ねむり'].map((s) => [s, s || 'なし'])], ['chance', '状態異常の確率%'],
       ['stat', '能力変化(変のみ)', STAT], ['stage', '段階(-6〜6)'], ['self', '能力変化は自分に', [['いいえ', 'いいえ'], ['はい', 'はい']]],
       ['heal', '回復%(攻撃技は与ダメの%)']]],
     abilities: ['特性', effect, HINT],
     items: ['持ち物', effect, HINT],
     monsters: ['キャラ', [['name', '名前'], ['image', '2D画像', 'file'], ['type1', 'タイプ1', types], ['type2', 'タイプ2', types],
       ...['HP', 'こうげき', 'ぼうぎょ', 'とくこう', 'とくぼう', 'すばやさ'].map((n, i) => [`s${i}`, `種族値 ${n}`]),
-      ['moves', '覚える技(いくつでも)', list('MOVES'), 'multi'], ['ability', '特性', list('ABILITIES')]]],
+      ['moves', '覚える技(いくつでも)', list('MOVES'), 'multi'], ['ability', '特性1', list('ABILITIES')], ['ability2', '特性2', list('ABILITIES')], ['ability3', '特性3', list('ABILITIES')]]],
   };
   $('forms').replaceChildren();
   for (const [table, [title, fields, hint]] of Object.entries(forms)) {
@@ -61,8 +64,11 @@ async function start() {
     const inputs = {};
     const add = (text, options, type = 'text') => {
       if (type === 'multi') {
-        const wrap = box.appendChild(document.createElement('div'));
-        wrap.textContent = text;
+        const outer = box.appendChild(document.createElement('div'));
+        outer.append(text);
+        const find = outer.appendChild(document.createElement('input'));
+        find.placeholder = '検索(名前・タイプ・分類)';
+        const wrap = outer.appendChild(document.createElement('div'));
         wrap.style.cssText = 'max-height:200px;overflow:auto;border:1px solid #8d80c9;padding:4px;margin:6px 0';
         const boxes = options.filter(([v]) => v).map(([v, t]) => {
           const l = wrap.appendChild(document.createElement('label'));
@@ -72,6 +78,10 @@ async function start() {
           c.value = v;
           l.append(t);
           return c;
+        });
+        find.oninput = () => boxes.forEach((c) => {
+          const row = c.parentElement;
+          row.style.display = find.value && !c.checked && !row.textContent.includes(find.value.trim()) ? 'none' : '';
         });
         return {
           get value() { return boxes.filter((c) => c.checked).map((c) => c.value); },
@@ -83,6 +93,18 @@ async function start() {
       const input = label.appendChild(document.createElement(options ? 'select' : 'input'));
       if (options) options.forEach(([v, t]) => input.add(new Option(t, v)));
       else input.type = type;
+      if (options && options.length > 12) {
+        const find = document.createElement('input');
+        find.placeholder = '検索';
+        find.size = 8;
+        label.insertBefore(find, input);
+        find.oninput = () => {
+          const keep = input.value;
+          input.replaceChildren();
+          options.filter(([v, t]) => !v || v === keep || t.includes(find.value.trim())).forEach(([v, t]) => input.add(new Option(t, v)));
+          input.value = keep;
+        };
+      }
       return input;
     };
     const old = add('登録済みを読み込む', [['', '新規'], ...Object.keys(custom[table]).map((k) => [k, custom[table][k].name])]);
@@ -99,6 +121,7 @@ async function start() {
       if (table === 'monsters') {
         [v.type1, v.type2] = e.types;
         e.stats.forEach((n, i) => (v[`s${i}`] = n));
+        (e.abilities || [e.ability]).forEach((k, i) => (v[['ability', 'ability2', 'ability3'][i]] = k));
         e.moves.forEach((k, i) => (v[`move${i}`] = k));
       }
       for (const key in inputs) if (key !== 'image') inputs[key].value = v[key] ?? '';

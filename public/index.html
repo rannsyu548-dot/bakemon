@@ -10,7 +10,7 @@
   main { max-width: 640px; margin: auto; padding: 16px; }
   input, button { font: inherit; padding: 10px; border-radius: 10px; border: 2px solid #8d80c9; }
   input { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
-  input[type=checkbox] { width: auto; margin: 0 4px 0 0; }
+  input[type=checkbox], input[type=radio] { width: auto; margin: 0 4px 0 0; }
   button { background: #f6f3ff; color: #2b2350; cursor: pointer; }
   button:disabled { opacity: .4; cursor: default; }
   button.on, #start { background: #ffcf3f; border-color: #ffcf3f; }
@@ -69,11 +69,58 @@ let team = [];
 const cfg = {};
 const buttons = {};
 
-function setting(id) {
-  return (cfg[id] ||= { item: '', moves: DATA.MONSTERS[id].moves.slice(0, 4) });
+const STAT_JP = { atk: 'こうげき', def: 'ぼうぎょ', spa: 'とくこう', spd: 'とくぼう', spe: 'すばやさ' };
+const WHEN_JP = { passive: '常に', enter: '登場したとき', turnEnd: 'ターン終了時', attack: '技を使うとき', defend: '技を受けるとき', afterHit: '攻撃を受けた後', ko: '相手を倒したとき' };
+
+// 技の効果を文章にする
+function describeMove(m) {
+  const p = [];
+  if (m.cat !== '変') p.push(`威力${m.power}`);
+  p.push(m.acc ? `命中${m.acc}` : '必中');
+  if (m.priority) p.push(`優先度${m.priority > 0 ? '+' : ''}${m.priority}`);
+  if (m.status) p.push(`${m.chance < 100 ? `${m.chance}%の確率で` : ''}相手を${m.status}にする`);
+  if (m.stat) p.push(`${m.self ? '自分' : '相手'}の${STAT_JP[m.stat]}を${m.stage > 0 ? `${m.stage}段階上げる` : `${-m.stage}段階下げる`}`);
+  if (m.heal) p.push(`最大HPの${Math.round(m.heal * 100)}%回復`);
+  if (m.drain) p.push(`与えたダメージの${Math.round(m.drain * 100)}%回復`);
+  return p.join(' / ');
 }
 
-// 選んだ各ばけもんの持ち物と、覚える技から4つまでを選ぶ
+// 特性・持ち物の効果を文章にする
+function condText(c, t, n) {
+  return {
+    hpBelow: `HPが${n}%以下のとき`, hpAbove: `HPが${n}%以上のとき`, hpFull: 'HPが満タンのとき',
+    hasStatus: t ? `${t}状態のとき` : '状態異常のとき', moveType: `${t}タイプの技なら`,
+    moveCat: `${{ 物: '物理', 特: '特殊', 変: '変化' }[t]}技なら`, foeType: `相手が${t}タイプなら`, chance: `${n}%の確率で`,
+  }[c] || '';
+}
+function describeFx(fx) {
+  const who = fx.target === 'foe' ? '相手' : '自分';
+  const v = fx.value;
+  const what = {
+    statMult: `${STAT_JP[fx.stat]}が${v}倍`,
+    damageMult: fx.when === 'attack' ? `与えるダメージが${v}倍` : `受けるダメージが${v}倍${v === 0 ? '(無効)' : ''}`,
+    stage: `${who}の${STAT_JP[fx.stat]}が${v > 0 ? `${v}段階上がる` : `${-v}段階下がる`}`,
+    heal: `${who}のHPが最大HPの${v}%回復`,
+    damage: `${who}に最大HPの${v}%のダメージ`,
+    status: `${who}を${fx.status}にする`,
+    noStatus: '状態異常にならない',
+    endure: 'ひんしになる攻撃を、HP1で耐える',
+    form: fx.form ? `${DATA.MONSTERS[fx.form]?.name || '?'}の姿になる` : '元の姿に戻る',
+  }[fx.then] || '';
+  const conds = [condText(fx.cond, fx.ctype, fx.cnum), condText(fx.cond2, fx.ctype2, fx.cnum2)].filter(Boolean).join('、');
+  return `${WHEN_JP[fx.when]}${conds ? `、${conds}` : ''}、${what}${fx.once ? '(1回だけ)' : ''}`;
+}
+
+function abilityList(id) {
+  const m = DATA.MONSTERS[id];
+  return (m.abilities || (m.ability ? [m.ability] : [])).filter((k) => DATA.ABILITIES[k]);
+}
+
+function setting(id) {
+  return (cfg[id] ||= { item: '', moves: DATA.MONSTERS[id].moves.slice(0, 4), ability: abilityList(id)[0] || '' });
+}
+
+// 選んだ各ばけもんの特性・持ち物・技(覚える技から4つまで)を決める
 function renderItems() {
   $('items').replaceChildren();
   for (const id of team) {
@@ -82,18 +129,51 @@ function renderItems() {
     const box = el('div', '', $('items'));
     box.className = 'card';
     el('b', mon.name, box);
+
+    el('small', '特性', box);
+    const abs = abilityList(id);
+    if (!abs.length) el('div', 'なし', box);
+    abs.forEach((key) => {
+      const row = el('label', '', box);
+      row.style.display = 'block';
+      const r = el('input', '', row);
+      r.type = 'radio';
+      r.name = `ab-${id}`;
+      r.checked = c.ability === key;
+      r.onchange = () => (c.ability = key);
+      row.append(`${DATA.ABILITIES[key].name}:${describeFx(DATA.ABILITIES[key])}`);
+    });
+
     if (Object.keys(DATA.ITEMS).length) {
-      const select = el('select', '', el('label', ' 持ち物 ', box));
-      select.add(new Option('なし', ''));
-      for (const [key, item] of Object.entries(DATA.ITEMS)) select.add(new Option(item.name, key));
-      select.value = c.item;
-      select.onchange = () => (c.item = select.value);
+      el('small', '持ち物', box);
+      const find = el('input', '', box);
+      find.placeholder = '持ち物を検索(名前・効果)';
+      const select = el('select', '', box);
+      const note = el('small', '', box);
+      const fill = () => {
+        const q = find.value.trim();
+        select.replaceChildren();
+        select.add(new Option('なし', ''));
+        for (const [key, item] of Object.entries(DATA.ITEMS)) {
+          if (key === c.item || !q || `${item.name} ${describeFx(item)}`.includes(q)) select.add(new Option(item.name, key));
+        }
+        select.value = c.item;
+        note.textContent = c.item ? describeFx(DATA.ITEMS[c.item]) : '';
+      };
+      select.onchange = () => { c.item = select.value; note.textContent = c.item ? describeFx(DATA.ITEMS[c.item]) : ''; };
+      find.oninput = fill;
+      fill();
     }
+
     const count = el('small', `技を4つまで選ぶ(${c.moves.length}/4)`, box);
+    const findMove = el('input', '', box);
+    findMove.placeholder = '技を検索(名前・タイプ・効果)';
+    const list = el('div', '', box);
+    list.style.cssText = 'max-height:260px;overflow:auto';
     mon.moves.forEach((key) => {
       const m = DATA.MOVES[key];
-      const label = el('label', '', box);
-      label.style.cssText = 'display:inline-block;margin:2px 10px 2px 0';
+      const label = el('label', '', list);
+      label.style.cssText = 'display:block;margin:4px 0';
       const cb = el('input', '', label);
       cb.type = 'checkbox';
       cb.checked = c.moves.includes(key);
@@ -103,7 +183,12 @@ function renderItems() {
         count.textContent = `技を4つまで選ぶ(${c.moves.length}/4)`;
         refresh();
       };
-      label.append(`${m.name}(${m.type}・${m.cat}${m.power || '-'})`);
+      label.append(`${m.name} ${m.type}・${m.cat}`);
+      el('small', describeMove(m), label);
+    });
+    findMove.oninput = () => [...list.children].forEach((row) => {
+      const q = findMove.value.trim();
+      row.style.display = !q || row.querySelector('input').checked || row.textContent.includes(q) ? '' : 'none';
     });
   }
 }
@@ -192,7 +277,11 @@ $('pload').onclick = () => {
     const c = p.cfg?.[id] || {};
     const learn = DATA.MONSTERS[id].moves;
     const moves = (c.moves || []).filter((k) => learn.includes(k)).slice(0, 4);
-    cfg[id] = { item: DATA.ITEMS[c.item] ? c.item : '', moves: moves.length ? moves : learn.slice(0, 4) };
+    cfg[id] = {
+      item: DATA.ITEMS[c.item] ? c.item : '',
+      moves: moves.length ? moves : learn.slice(0, 4),
+      ability: abilityList(id).includes(c.ability) ? c.ability : abilityList(id)[0] || '',
+    };
   }
   $('notice').textContent = team.length === 6 ? '' : '消えたばけもんがいるので、足りない分を選び直してください';
   syncRoster();
@@ -239,7 +328,7 @@ $('logout').onclick = () => {
 
 $('start').onclick = () => {
   $('notice').textContent = '';
-  socket.emit('join', { room: $('room').value, team, items: team.map((id) => setting(id).item), moves: team.map((id) => setting(id).moves) });
+  socket.emit('join', { room: $('room').value, team, items: team.map((id) => setting(id).item), moves: team.map((id) => setting(id).moves), abilities: team.map((id) => setting(id).ability) });
 };
 socket.on('problem', (text) => ($('notice').textContent = text));
 socket.on('waiting', (code) => {
@@ -300,7 +389,7 @@ socket.on('state', (s) => {
     } else {
       mon.moves.forEach((slot, index) => {
         const m = DATA.MOVES[slot.key];
-        const info = `${m.type}・${m.cat} 威力${m.power || '-'} PP${slot.pp}`;
+        const info = `${m.type}・${m.cat} PP${slot.pp} / ${describeMove(m)}`;
         button($('moves'), m.name, info, slot.pp <= 0, { type: 'move', index });
       });
     }

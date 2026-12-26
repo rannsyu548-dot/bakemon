@@ -15,12 +15,13 @@ const rooms = new Map();
 const STRUGGLE = { name: 'やけくそ', type: 'ノーマル', cat: '物', power: 50, acc: 100 };
 
 // レベル50相当の能力値
-function createMon(id, itemId, picked) {
+function createMon(id, itemId, picked, abilityKey) {
   const d = MONSTERS[id];
+  const ab = DATA.ABILITIES[abilityKey] || DATA.ABILITIES[d.abilities?.[0] || d.ability];
   const [hp, atk, def, spa, spd, spe] = d.stats;
   return {
     id, name: d.name, emoji: d.emoji, type: d.type, types: d.types || [d.type], base: id,
-    ability: DATA.ABILITIES[d.ability], item: DATA.ITEMS[itemId], used: {},
+    ability: ab, baseAbility: ab, item: DATA.ITEMS[itemId], used: {},
     hp: hp + 75, maxHp: hp + 75,
     stats: { atk: atk + 20, def: def + 20, spa: spa + 20, spd: spd + 20, spe: spe + 20 },
     stages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
@@ -75,7 +76,7 @@ function changeForm(room, mon, id, source) {
   Object.assign(mon, {
     id, name: d.name, emoji: d.emoji, type: d.type, types: d.types || [d.type],
     stats: { atk: atk + 20, def: def + 20, spa: spa + 20, spd: spd + 20, spe: spe + 20 },
-    ability: DATA.ABILITIES[d.ability],
+    ability: id === mon.base ? mon.baseAbility : DATA.ABILITIES[d.abilities?.[0] || d.ability],
   });
   delete mon.used.ability;
   if (source) room.log.push(`${source}で ${d.name}の すがたに かわった!`);
@@ -300,13 +301,21 @@ io.on('connection', (socket) => {
       return p.length >= 1 && p.length <= 4 && p.every((k) => learn.includes(k)) ? p : null;
     });
     if (picks.includes(null)) return socket.emit('problem', '技は1〜4個、覚える技の中から選んでください');
+    // 特性は、そのばけもんの候補の中から1つ
+    const abils = d.team.map((id, i) => {
+      const m = MONSTERS[id];
+      const learn = m.abilities || (m.ability ? [m.ability] : []);
+      const a = d.abilities?.[i];
+      return !a ? learn[0] : learn.includes(a) ? a : null;
+    });
+    if (abils.includes(null)) return socket.emit('problem', '特性が正しくありません');
     const code = String(d.room || '').trim().slice(0, 20);
     if (!code) return socket.emit('problem', '合言葉を入力してください');
     let r = rooms.get(code);
     if (r && r.players.length >= 2) return socket.emit('problem', 'その部屋は満員です');
     if (!r) rooms.set(code, (r = { code, players: [], log: [], turn: 0 }));
     const name = socket.user;
-    me = { id: socket.id, name, team: d.team.map((id, i) => createMon(id, d.items?.[i], picks[i])), active: 0, choice: null };
+    me = { id: socket.id, name, team: d.team.map((id, i) => createMon(id, d.items?.[i], picks[i], abils[i])), active: 0, choice: null };
     room = r;
     r.players.push(me);
     if (r.players.length === 1) return socket.emit('waiting', code);

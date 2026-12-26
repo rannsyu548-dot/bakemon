@@ -61,6 +61,7 @@ function cleanParties(list) {
     team: (Array.isArray(p?.team) ? p.team : []).slice(0, 6).map(String),
     cfg: Object.fromEntries(Object.entries(p?.cfg && typeof p.cfg === 'object' ? p.cfg : {}).slice(0, 6).map(([id, c]) => [id, {
       item: String(c?.item || ''),
+      ability: String(c?.ability || ''),
       moves: (Array.isArray(c?.moves) ? c.moves : []).slice(0, 4).map(String),
     }])),
   }));
