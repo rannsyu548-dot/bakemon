@@ -157,7 +157,7 @@ function useMove(room, p, foe, choice) {
     return;
   }
   const slot = me.moves[choice.index];
-  const move = slot ? MOVES[slot.key] : STRUGGLE;
+  const move = (slot && MOVES[slot.key]) || STRUGGLE;
   if (slot) slot.pp--;
   if (slot && ['ability', 'item'].some((k) => me[k]?.lock)) me.lockMove = choice.index;
   room.log.push(`${p.name}の ${me.name}の ${move.name}!`);
@@ -226,7 +226,7 @@ function resolveTurn(room) {
   const order = room.players.map((p) => {
     const c = p.choice;
     const slot = c.type === 'move' ? active(p).moves[c.index] : null;
-    const priority = c.type === 'switch' ? 6 : (slot && MOVES[slot.key].priority) || 0;
+    const priority = c.type === 'switch' ? 6 : (slot && MOVES[slot.key]?.priority) || 0;
     return { p, c, priority, speed: stat(active(p), 'spe', active(room.players.find((x) => x !== p))), rand: Math.random() };
   });
   order.sort((x, y) => y.priority - x.priority || y.speed - x.speed || x.rand - y.rand);

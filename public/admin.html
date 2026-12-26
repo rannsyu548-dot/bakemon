@@ -158,7 +158,10 @@ async function start() {
       reopen = [table, `c_${String(body.name).trim().slice(0, 16)}`];
       send(`/api/${table}`, 'POST', body, '保存しました(画像を選ばなければ今の画像のままです)');
     });
-    if (table === 'monsters') button('選んだキャラを削除', () => old.value && send(`/api/monsters/${encodeURIComponent(old.value)}`, 'DELETE', null, '削除しました'));
+    button('選んだものを削除', () => {
+      if (!old.value || !confirm(`「${custom[table][old.value].name}」を削除します。よろしいですか?`)) return;
+      send(`/api/${table}/${encodeURIComponent(old.value)}`, 'DELETE', null, '削除しました');
+    });
   }
   const sel = selects[reopen?.[0]];
   if (sel) {
@@ -186,7 +189,7 @@ async function send(url, method, body, done) {
     body: body && JSON.stringify(body),
   });
   const out = await res.json().catch(() => ({ error: '保存に失敗しました' }));
-  $('msg').textContent = res.ok ? done : out.error;
+  $('msg').textContent = res.ok ? out.note || done : out.error;
   if (res.ok) start();
   else reopen = null;
 }

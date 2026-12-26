@@ -162,12 +162,28 @@ module.exports = (app, DATA) => {
       res.status(400).json({ error: e.message });
     }
   });
-  app.delete('/api/monsters/:id', admin, (req, res) => {
-    const { id } = req.params;
-    if (!Object.hasOwn(saved.monsters, id)) return res.status(404).json({ error: '自作キャラではありません' });
-    delete saved.monsters[id];
-    delete DATA.MONSTERS[id];
+  // 技・特性・持ち物・キャラの削除(自作のものだけ)
+  app.delete('/api/:table/:id', admin, (req, res) => {
+    const { table, id } = req.params;
+    if (!Object.hasOwn(tables, table) || !Object.hasOwn(saved[table], id)) {
+      return res.status(404).json({ error: '自作のものではありません(最初から入っているものは data.js から消します)' });
+    }
+    // 技・特性は、覚えているキャラからも外す
+    const field = { moves: 'moves', abilities: 'abilities' }[table];
+    const owners = field ? Object.values(DATA.MONSTERS).filter((m) => (m[field] || []).includes(id)) : [];
+    if (table === 'moves') {
+      const stuck = owners.filter((m) => m.moves.length === 1);
+      if (stuck.length) {
+        return res.status(400).json({ error: `「${stuck.map((m) => m.name).join('、')}」の唯一の技なので消せません。先に別の技を覚えさせてください` });
+      }
+    }
+    owners.forEach((m) => {
+      m[field] = m[field].filter((k) => k !== id);
+      if (field === 'abilities') m.ability = m.abilities[0] || '';
+    });
+    delete saved[table][id];
+    delete tables[table][id];
     write();
-    res.json({ ok: true });
+    res.json({ ok: true, note: owners.length ? `削除しました(${owners.length}体のキャラから外しました)` : '削除しました' });
   });
 };
