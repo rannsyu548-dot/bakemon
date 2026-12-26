@@ -346,4 +346,6 @@ io.on('connection', (socket) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => console.log(`http://localhost:${PORT} を開いてください`));
+accounts.ready
+  .then(() => server.listen(PORT, () => console.log(`http://localhost:${PORT} を開いてください`)))
+  .catch((e) => { console.error('起動に失敗しました', e); process.exit(1); });
