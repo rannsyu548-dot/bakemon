@@ -108,7 +108,7 @@ function describeFx(fx) {
     form: fx.form ? `${DATA.MONSTERS[fx.form]?.name || '?'}の姿になる` : '元の姿に戻る',
   }[fx.then] || '';
   const conds = [condText(fx.cond, fx.ctype, fx.cnum), condText(fx.cond2, fx.ctype2, fx.cnum2)].filter(Boolean).join('、');
-  return `${WHEN_JP[fx.when]}${conds ? `、${conds}` : ''}、${what}${fx.once ? '(1回だけ)' : ''}`;
+  return `${WHEN_JP[fx.when]}${conds ? `、${conds}` : ''}、${what}${fx.once ? '(1回だけ)' : ''}${fx.lock ? '。ただし最初に使った技しか出せない(交代で解除)' : ''}`;
 }
 
 function abilityList(id) {
@@ -384,13 +384,13 @@ socket.on('state', (s) => {
   $('moves').replaceChildren();
   $('bench').replaceChildren();
   if (s.need === 'move') {
-    if (mon.moves.every((m) => m.pp <= 0)) {
+    if ((mon.lockedTo != null ? [mon.moves[mon.lockedTo]] : mon.moves).every((m) => m.pp <= 0)) {
       button($('moves'), 'やけくそ', '技のPPがありません', false, { type: 'move', index: -1 });
     } else {
       mon.moves.forEach((slot, index) => {
         const m = DATA.MOVES[slot.key];
         const info = `${m.type}・${m.cat} PP${slot.pp} / ${describeMove(m)}`;
-        button($('moves'), m.name, info, slot.pp <= 0, { type: 'move', index });
+        button($('moves'), m.name, info, slot.pp <= 0 || (mon.lockedTo != null && mon.lockedTo !== index), { type: 'move', index });
       });
     }
   }

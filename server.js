@@ -62,6 +62,9 @@ function pick(mon, when, then, foe, move) {
     .map((fx) => { if (fx.once) mon.used[fx.slot] = true; return fx; });
 }
 
+// 「最初に使った技に固定」の効果がある間は、同じ技しか出せない
+const isLocked = (mon) => mon.lockMove !== undefined && ['ability', 'item'].some((k) => mon[k]?.lock && ok(mon[k], mon));
+
 function heal(room, mon, percent, source) {
   if (mon.hp <= 0 || mon.hp >= mon.maxHp) return;
   mon.hp = Math.min(mon.maxHp, mon.hp + Math.ceil((mon.maxHp * percent) / 100));
@@ -121,6 +124,7 @@ function stat(mon, key, foe) {
 function doSwitch(room, p, index) {
   const old = active(p);
   changeForm(room, old, old.base);
+  old.lockMove = undefined;
   Object.keys(old.stages).forEach((k) => (old.stages[k] = 0));
   p.active = index;
   room.log.push(`${p.name}は ${active(p).name}を くりだした!`);
@@ -155,6 +159,7 @@ function useMove(room, p, foe, choice) {
   const slot = me.moves[choice.index];
   const move = slot ? MOVES[slot.key] : STRUGGLE;
   if (slot) slot.pp--;
+  if (slot && ['ability', 'item'].some((k) => me[k]?.lock)) me.lockMove = choice.index;
   room.log.push(`${p.name}の ${me.name}の ${move.name}!`);
 
   if (!move.self && target.hp <= 0) return room.log.push('しかし 相手がいない!');
@@ -248,6 +253,10 @@ function resolveTurn(room) {
 // 相手の控えは見せずに、各プレイヤーへ状況を送る
 function sendState(room, result) {
   const replacing = room.players.some((p) => active(p).hp <= 0);
+  room.players.forEach((p) => {
+    const m = active(p);
+    m.lockedTo = isLocked(m) ? m.lockMove : null;
+  });
   room.players.forEach((p, i) => {
     const foe = room.players[1 - i];
     let need = replacing ? (active(p).hp <= 0 ? 'switch' : 'wait') : 'move';
@@ -331,8 +340,10 @@ io.on('connection', (socket) => {
     const replacing = room.players.some((p) => active(p).hp <= 0);
     const canSwitch = c.type === 'switch' && Number.isInteger(c.index) &&
       c.index !== me.active && me.team[c.index]?.hp > 0;
-    const noPp = mon.moves.every((s) => s.pp <= 0);
-    const canMove = c.type === 'move' && (noPp ? c.index === -1 : mon.moves[c.index]?.pp > 0);
+    const locked = isLocked(mon);
+    const noPp = (locked ? [mon.moves[mon.lockMove]] : mon.moves).every((s) => s.pp <= 0);
+    const canMove = c.type === 'move' &&
+      (noPp ? c.index === -1 : (!locked || c.index === mon.lockMove) && mon.moves[c.index]?.pp > 0);
 
     if (replacing) {
       if (mon.hp > 0 || !canSwitch) return;

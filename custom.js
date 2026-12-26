@@ -43,7 +43,7 @@ module.exports = (app, DATA) => {
     for (const f of Object.values(saved[t] || {})) for (const k of ['type', 'ctype', 'ctype2']) if (f[k]) f[k] = fix(f[k]);
   }
   // 古い形式の特性・持ち物を新しい形式に変換する
-  const base = { cond: 'always', ctype: '', cnum: 0, cond2: 'always', ctype2: '', cnum2: 0, target: 'self', stat: '', status: '', value: 0, once: false, form: '' };
+  const base = { cond: 'always', ctype: '', cnum: 0, cond2: 'always', ctype2: '', cnum2: 0, target: 'self', stat: '', status: '', value: 0, once: false, form: '', lock: false };
   const legacy = {
     power: (f) => ({ when: 'attack', cond: 'moveType', ctype: f.type, then: 'damageMult' }),
     guard: (f) => ({ when: 'defend', cond: 'moveType', ctype: f.type, then: 'damageMult' }),
@@ -99,7 +99,7 @@ module.exports = (app, DATA) => {
       check(WHEN.includes(d.when) && THEN.includes(d.then), 'タイミングと効果を選んでください');
       const fx = {
         name, when: d.when, then: d.then, target: d.target === 'foe' ? 'foe' : 'self',
-        stat: d.stat || '', status: d.status || '', value: 0, once: d.once === 'はい', form: d.form || '',
+        stat: d.stat || '', status: d.status || '', value: 0, once: d.once === 'はい', form: d.form || '', lock: d.lock === 'はい',
       };
       for (const s of ['', '2']) {
         const cond = d[`cond${s}`] || 'always';
@@ -114,6 +114,7 @@ module.exports = (app, DATA) => {
           '技の条件は「技を使う/受ける/攻撃を受けた後/倒したとき」でだけ使えます');
         check(!(cond === 'chance' && d.when === 'passive'), '確率は常時の効果では使えません');
       }
+      check(!fx.lock || d.when === 'passive', '「最初に使った技に固定」は、タイミングが常時のときだけ使えます');
       const need = { statMult: ['passive'], noStatus: ['passive'], damageMult: ['attack', 'defend'], endure: ['defend'] }[d.then];
       const free = !['attack', 'defend', 'passive'].includes(d.when);
       check(need ? need.includes(d.when) : free, 'そのタイミングと効果の組み合わせは使えません');

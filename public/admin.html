@@ -43,7 +43,7 @@ async function start() {
     ['then', '効果', THEN], ['target', '効果の対象', [['self', '自分'], ['foe', '相手']]], ['stat', '対象の能力', STAT],
     ['status', '状態異常', ['', 'やけど', 'まひ', 'どく', 'ねむり'].map((x) => [x, x || 'なし'])], ['value', '効果の数値'],
     ['form', '変身先(姿を変える効果のとき。空なら元の姿)', [['', '元の姿に戻る'], ...Object.entries(data.MONSTERS).map(([k, v]) => [k, v.name])]],
-    ['once', '1回だけ', yesNo]];
+    ['once', '1回だけ', yesNo], ['lock', '最初に使った技に固定(常時のみ。こだわり系)', yesNo]];
   const forms = {
     moves: ['技', [['name', '名前'], ['type', 'タイプ', types], ['cat', '分類', ['物', '特', '変'].map((c) => [c, c])],
       ['power', '威力(変は不要)'], ['acc', '命中(0で必中)'], ['pp', 'PP'], ['priority', '優先度'],
