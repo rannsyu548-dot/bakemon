@@ -19,7 +19,7 @@ function createMon(id, itemId, picked) {
   const d = MONSTERS[id];
   const [hp, atk, def, spa, spd, spe] = d.stats;
   return {
-    id, name: d.name, emoji: d.emoji, type: d.type, types: d.types || [d.type],
+    id, name: d.name, emoji: d.emoji, type: d.type, types: d.types || [d.type], base: id,
     ability: DATA.ABILITIES[d.ability], item: DATA.ITEMS[itemId], used: {},
     hp: hp + 75, maxHp: hp + 75,
     stats: { atk: atk + 20, def: def + 20, spa: spa + 20, spd: spd + 20, spe: spe + 20 },
@@ -67,6 +67,20 @@ function heal(room, mon, percent, source) {
   room.log.push(`${mon.name}は ${source}で 回復した!`);
 }
 
+// 姿を変える(別のキャラの種族値・タイプ・特性になる。技・持ち物・HPはそのまま)
+function changeForm(room, mon, id, source) {
+  const d = MONSTERS[id];
+  if (!d || mon.id === id) return;
+  const [, atk, def, spa, spd, spe] = d.stats;
+  Object.assign(mon, {
+    id, name: d.name, emoji: d.emoji, type: d.type, types: d.types || [d.type],
+    stats: { atk: atk + 20, def: def + 20, spa: spa + 20, spd: spd + 20, spe: spe + 20 },
+    ability: DATA.ABILITIES[d.ability],
+  });
+  delete mon.used.ability;
+  if (source) room.log.push(`${source}で ${d.name}の すがたに かわった!`);
+}
+
 function apply(room, fx, me, foe) {
   const t = fx.target === 'foe' ? foe : me;
   if (!t || t.hp <= 0) return;
@@ -82,6 +96,8 @@ function apply(room, fx, me, foe) {
     if (t.hp === 0) room.log.push(`${t.name}は たおれた!`);
   } else if (fx.then === 'status') {
     applyStatus(room, t, fx.status);
+  } else if (fx.then === 'form') {
+    changeForm(room, me, fx.form || me.base, fx.name);
   }
 }
 
@@ -103,6 +119,7 @@ function stat(mon, key, foe) {
 
 function doSwitch(room, p, index) {
   const old = active(p);
+  changeForm(room, old, old.base);
   Object.keys(old.stages).forEach((k) => (old.stages[k] = 0));
   p.active = index;
   room.log.push(`${p.name}は ${active(p).name}を くりだした!`);
@@ -111,9 +128,10 @@ function doSwitch(room, p, index) {
 
 function applyStatus(room, mon, status) {
   const immune = { やけど: ['ほのお'], まひ: ['でんき'], どく: ['どく', 'はがね'] };
-  if (mon.status || mon.types.some((t) => immune[status].includes(t)) || rules(mon, 'passive', 'noStatus').some((fx) => ok(fx, mon))) return false;
+  if (mon.status || mon.types.some((t) => (immune[status] || []).includes(t)) || rules(mon, 'passive', 'noStatus').some((fx) => ok(fx, mon))) return false;
   mon.status = status;
-  room.log.push(`${mon.name}は ${status}になった!`);
+  if (status === 'ねむり') mon.sleep = 1 + Math.floor(Math.random() * 3);
+  room.log.push(status === 'ねむり' ? `${mon.name}は ねむってしまった!` : `${mon.name}は ${status}になった!`);
   return true;
 }
 
@@ -121,6 +139,14 @@ function useMove(room, p, foe, choice) {
   const me = active(p);
   const target = active(foe);
   if (me.hp <= 0) return;
+  if (me.status === 'ねむり') {
+    if (me.sleep > 0) {
+      me.sleep--;
+      return room.log.push(`${me.name}は ぐうぐう ねむっている`);
+    }
+    me.status = null;
+    room.log.push(`${me.name}は めをさました!`);
+  }
   if (me.status === 'まひ' && Math.random() < 0.25) {
     room.log.push(`${me.name}は しびれて うごけない!`);
     return;
@@ -131,7 +157,7 @@ function useMove(room, p, foe, choice) {
   room.log.push(`${p.name}の ${me.name}の ${move.name}!`);
 
   if (!move.self && target.hp <= 0) return room.log.push('しかし 相手がいない!');
-  if (!move.self && Math.random() * 100 >= move.acc) return room.log.push('こうげきは はずれた!');
+  if (!move.self && move.acc && Math.random() * 100 >= move.acc) return room.log.push('こうげきは はずれた!');
   const eff = move === STRUGGLE ? 1 : target.types.reduce((v, t) => v * (CHART[move.type][t] ?? 1), 1);
 
   if (move.cat === '変') {
